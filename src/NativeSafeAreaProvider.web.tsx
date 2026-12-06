@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { View } from 'react-native';
-import type { NativeSafeAreaProviderProps } from './SafeArea.types';
+import type { Metrics, NativeSafeAreaProviderProps } from './SafeArea.types';
 
 const CSSTransitions: Record<string, string> = {
   WebkitTransition: 'webkitTransitionEnd',
@@ -50,6 +50,7 @@ export function NativeSafeAreaProvider({
 
     const element = createContextElement();
     document.body.appendChild(element);
+    let reportedMetrics: Metrics | null = null;
     const onEnd = () => {
       const { paddingTop, paddingBottom, paddingLeft, paddingRight } =
         window.getComputedStyle(element);
@@ -78,15 +79,15 @@ export function NativeSafeAreaProvider({
         // Scrolling can move the provider beyond the viewport edges.
         // Those offsets must not increase the window's safe area insets.
         insets = {
-          top: Math.max(0, windowInsets.top - Math.max(0, rect.top)),
-          bottom: Math.max(
-            0,
-            windowInsets.bottom - Math.max(0, window.innerHeight - rect.bottom),
+          top: overlapInset(windowInsets.top, rect.top),
+          bottom: overlapInset(
+            windowInsets.bottom,
+            window.innerHeight - rect.bottom,
           ),
-          left: Math.max(0, windowInsets.left - Math.max(0, rect.left)),
-          right: Math.max(
-            0,
-            windowInsets.right - Math.max(0, window.innerWidth - rect.right),
+          left: overlapInset(windowInsets.left, rect.left),
+          right: overlapInset(
+            windowInsets.right,
+            window.innerWidth - rect.right,
           ),
         };
         frame = {
@@ -97,21 +98,29 @@ export function NativeSafeAreaProvider({
         };
       }
 
+      const nextMetrics = { insets, frame };
+      if (
+        reportedMetrics != null &&
+        areMetricsEqual(reportedMetrics, nextMetrics)
+      ) {
+        return;
+      }
+      reportedMetrics = nextMetrics;
       // @ts-ignore: missing properties
-      onInsetsChange({ nativeEvent: { insets, frame } });
+      onInsetsChange({ nativeEvent: nextMetrics });
     };
     element.addEventListener(getSupportedTransitionEvent(), onEnd);
     window.addEventListener('resize', onEnd);
+    // Scroll events don't bubble, but capturing them catches scrolling of
+    // any ancestor of the provider as well as document/window scrolling.
+    window.addEventListener('scroll', onEnd, true);
     onEnd();
 
     let resizeObserver: ResizeObserver | null = null;
     if (canMeasureProviderElement) {
-      // Note this only observes size changes. Position-only changes (an
-      // ancestor scrolling or a layout shift that moves the element without
-      // resizing it) are not re-reported until the next resize or env()
-      // change. This matches the native implementations, which are driven
-      // by layout and inset change events, and keeps scrolling free of
-      // per-frame measurement work.
+      // ResizeObserver only observes size changes, so scroll listeners above
+      // cover position-only changes. Both paths go through the same metric
+      // comparison to avoid reporting the same change twice in one frame.
       resizeObserver = new ResizeObserver(onEnd);
       resizeObserver.observe(providerElement);
     }
@@ -119,6 +128,7 @@ export function NativeSafeAreaProvider({
     return () => {
       element.removeEventListener(getSupportedTransitionEvent(), onEnd);
       window.removeEventListener('resize', onEnd);
+      window.removeEventListener('scroll', onEnd, true);
       resizeObserver?.disconnect();
       element.remove();
     };
@@ -128,6 +138,23 @@ export function NativeSafeAreaProvider({
     <View ref={setRef} style={style}>
       {children}
     </View>
+  );
+}
+
+function overlapInset(inset: number, distance: number): number {
+  return Math.min(inset, Math.max(0, inset - distance));
+}
+
+function areMetricsEqual(a: Metrics, b: Metrics): boolean {
+  return (
+    a.insets.top === b.insets.top &&
+    a.insets.right === b.insets.right &&
+    a.insets.bottom === b.insets.bottom &&
+    a.insets.left === b.insets.left &&
+    a.frame.x === b.frame.x &&
+    a.frame.y === b.frame.y &&
+    a.frame.width === b.frame.width &&
+    a.frame.height === b.frame.height
   );
 }
 

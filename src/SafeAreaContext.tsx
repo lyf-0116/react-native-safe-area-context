@@ -59,12 +59,21 @@ export function SafeAreaProvider({
   const parentCornerInsets = React.useContext(
     SafeAreaCornerAdaptedInsetsContext,
   );
+  // `initialMetrics` usually comes from `initialWindowMetrics`, which is
+  // captured once when the app starts. After an orientation change it can
+  // still describe the old window, so don't use it to lay out a provider that
+  // mounts later. Without usable metrics, the parent frame is the closest
+  // available frame for the first render.
+  const useInitialMetrics =
+    initialMetrics != null && isFrameForCurrentWindow(initialMetrics.frame);
   const [insets, setInsets] = React.useState<EdgeInsets | null>(
-    initialMetrics?.insets ?? initialSafeAreaInsets ?? parentInsets ?? null,
+    useInitialMetrics
+      ? initialMetrics.insets
+      : (initialSafeAreaInsets ?? parentInsets ?? null),
   );
   const [cornerInsets, setCornerInsets] =
     React.useState<CornerAdaptedInsets | null>(
-      initialMetrics
+      useInitialMetrics
         ? {
             vertical:
               initialMetrics.verticalCornerAdaptedInsets ??
@@ -81,14 +90,9 @@ export function SafeAreaProvider({
           : parentCornerInsets,
     );
   const [frame, setFrame] = React.useState<Rect>(
-    initialMetrics?.frame ??
-      parentFrame ?? {
-        // Backwards compat so we render anyway if we don't have frame.
-        x: 0,
-        y: 0,
-        width: Dimensions.get('window').width,
-        height: Dimensions.get('window').height,
-      },
+    useInitialMetrics
+      ? initialMetrics.frame
+      : (parentFrame ?? getCurrentWindowFrame()),
   );
   const onInsetsChange = React.useCallback((event: InsetChangedEvent) => {
     const {
@@ -101,14 +105,8 @@ export function SafeAreaProvider({
     } = event;
 
     setFrame((curFrame) => {
-      if (
-        // Backwards compat with old native code that won't send frame.
-        nextFrame &&
-        (nextFrame.height !== curFrame.height ||
-          nextFrame.width !== curFrame.width ||
-          nextFrame.x !== curFrame.x ||
-          nextFrame.y !== curFrame.y)
-      ) {
+      // Backwards compat with old native code that won't send frame.
+      if (nextFrame && !areRectsEqual(curFrame, nextFrame)) {
         return nextFrame;
       } else {
         return curFrame;
@@ -206,6 +204,27 @@ function pickInsets(
   } else {
     return curInsets;
   }
+}
+
+function areRectsEqual(a: Rect, b: Rect): boolean {
+  return (
+    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+  );
+}
+
+function getCurrentWindowFrame(): Rect {
+  return {
+    x: 0,
+    y: 0,
+    width: Dimensions.get('window').width,
+    height: Dimensions.get('window').height,
+  };
+}
+
+function isFrameForCurrentWindow(
+  frame: Rect | null | undefined,
+): frame is Rect {
+  return frame != null && areRectsEqual(frame, getCurrentWindowFrame());
 }
 
 const styles = StyleSheet.create({

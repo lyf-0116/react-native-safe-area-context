@@ -1,7 +1,14 @@
-import { describe, expect, it } from '@jest/globals';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
 import { render } from '@testing-library/react-native';
 import * as React from 'react';
-import { View } from 'react-native';
+import { Dimensions, View } from 'react-native';
 import type { Metrics } from '../SafeArea.types';
 import { SafeAreaProvider } from '../SafeAreaContext';
 import { SafeAreaView } from '../SafeAreaView';
@@ -12,6 +19,19 @@ const INITIAL_METRICS: Metrics = {
 };
 
 describe('SafeAreaView', () => {
+  beforeEach(() => {
+    jest.spyOn(Dimensions, 'get').mockReturnValue({
+      width: 100,
+      height: 100,
+      scale: 1,
+      fontScale: 1,
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('renders', () => {
     const { toJSON } = render(
       <SafeAreaProvider initialMetrics={INITIAL_METRICS}>

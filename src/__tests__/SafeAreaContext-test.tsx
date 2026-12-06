@@ -1,8 +1,15 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
 import { act, render, screen } from '@testing-library/react-native';
 import * as React from 'react';
-import { Text, View } from 'react-native';
-import type { CornerAdaptation, Metrics } from '../SafeArea.types';
+import { Dimensions, Text, View } from 'react-native';
+import type { CornerAdaptation, Metrics, Rect } from '../SafeArea.types';
 import {
   SafeAreaCornerAdaptedInsetsContext,
   SafeAreaInsetsContext,
@@ -17,14 +24,14 @@ const TEST_METRICS_1: Metrics = {
 };
 const TEST_METRICS_2: Metrics = {
   insets: { top: 2, left: 3, right: 4, bottom: 5 },
-  frame: { x: 0, y: 0, width: 10, height: 16 },
+  frame: { x: 0, y: 0, width: 100, height: 100 },
 };
 
 const TEST_CORNER_METRICS: Metrics = {
   insets: { top: 0, left: 0, right: 84, bottom: 34 },
   verticalCornerAdaptedInsets: { top: 17, left: 0, right: 84, bottom: 34 },
   horizontalCornerAdaptedInsets: { top: 0, left: 2, right: 84, bottom: 34 },
-  frame: { x: 0, y: 0, height: 678, width: 466 },
+  frame: { x: 0, y: 0, height: 100, width: 100 },
 };
 
 const PrintCornerInsets = ({
@@ -59,6 +66,14 @@ function readInsets(cornerAdaptation?: CornerAdaptation) {
   );
 }
 
+function expectFrame(expected: Rect) {
+  expect(
+    screen.getByText(
+      `${expected.x},${expected.y},${expected.width},${expected.height}`,
+    ),
+  ).toBeTruthy();
+}
+
 const PrintInsetsTestView = () => {
   const insets = useSafeAreaInsets();
   const frame = useSafeAreaFrame();
@@ -78,7 +93,29 @@ const PrintInsetsTestView = () => {
   );
 };
 
+const PrintFrame = () => {
+  const frame = useSafeAreaFrame();
+  return (
+    <Text testID="frame">
+      {`${frame.x},${frame.y},${frame.width},${frame.height}`}
+    </Text>
+  );
+};
+
 describe('SafeAreaContext', () => {
+  beforeEach(() => {
+    jest.spyOn(Dimensions, 'get').mockReturnValue({
+      width: 100,
+      height: 100,
+      scale: 1,
+      fontScale: 1,
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it('renders', () => {
     const { toJSON } = render(<SafeAreaProvider />);
     expect(toJSON()).toMatchSnapshot();
@@ -109,6 +146,27 @@ describe('SafeAreaContext', () => {
     expect(toJSON()).toMatchSnapshot();
   });
 
+  it('updates the frame when only its position changes', async () => {
+    render(
+      <SafeAreaProvider
+        testID="safe-area-provider"
+        initialMetrics={TEST_METRICS_1}
+      >
+        <PrintFrame />
+      </SafeAreaProvider>,
+    );
+    const element = await screen.findByTestId('safe-area-provider');
+    act(() => {
+      element.props.onInsetsChange({
+        nativeEvent: {
+          ...TEST_METRICS_1,
+          frame: { ...TEST_METRICS_1.frame, x: 5, y: 6 },
+        },
+      });
+    });
+    expectFrame({ x: 5, y: 6, width: 100, height: 100 });
+  });
+
   it('supports setting initial insets', () => {
     const { toJSON } = render(
       <SafeAreaProvider initialMetrics={TEST_METRICS_1}>
@@ -116,6 +174,37 @@ describe('SafeAreaContext', () => {
       </SafeAreaProvider>,
     );
     expect(toJSON()).toMatchSnapshot();
+  });
+
+  it('ignores initial metrics that do not match the current window', () => {
+    const staleMetrics: Metrics = {
+      insets: { top: 10, left: 20, right: 30, bottom: 40 },
+      frame: { x: 0, y: 0, width: 160, height: 100 },
+    };
+    const { toJSON } = render(
+      <SafeAreaProvider initialMetrics={TEST_METRICS_1}>
+        <SafeAreaProvider initialMetrics={staleMetrics}>
+          <PrintInsetsTestView />
+        </SafeAreaProvider>
+      </SafeAreaProvider>,
+    );
+    expect(toJSON()).toMatchSnapshot();
+  });
+
+  it('uses the current window frame for stale initial metrics without a parent', () => {
+    const staleMetrics: Metrics = {
+      insets: { top: 10, left: 20, right: 30, bottom: 40 },
+      frame: { x: 0, y: 0, width: 160, height: 100 },
+    };
+    render(
+      <SafeAreaProvider
+        initialMetrics={staleMetrics}
+        initialSafeAreaInsets={TEST_METRICS_1.insets}
+      >
+        <PrintFrame />
+      </SafeAreaProvider>,
+    );
+    expectFrame({ x: 0, y: 0, width: 100, height: 100 });
   });
 
   it('uses parent insets when available', () => {

@@ -244,19 +244,38 @@ describe('NativeSafeAreaProvider.web', () => {
     });
   });
 
-  it('does not update metrics on a position-only change (known limitation)', () => {
-    rectMock.mockReturnValue(makeRect(0, 100, 200, 300));
+  it('updates the frame on a position-only change without growing the insets', () => {
+    // A provider taller than the viewport, like a root around a scrolling
+    // document. Its bottom edge stays past the viewport as it scrolls.
+    rectMock.mockReturnValue(makeRect(0, 0, WINDOW_WIDTH, 2000));
     const onInsetsChange = jest.fn<InsetChangeNativeCallback>();
     mountProvider(onInsetsChange);
-    const callCount = onInsetsChange.mock.calls.length;
-    // The element moves up by 80px without resizing, e.g. because an
-    // ancestor scrolled or a sibling collapsed. This is intentionally not
-    // observed to keep scrolling free of measurement work; metrics catch up
-    // on the next resize or env() change.
-    rectMock.mockReturnValue(makeRect(0, 20, 200, 300));
+    expect(lastMetrics(onInsetsChange).insets).toEqual(WINDOW_INSETS);
+
+    rectMock.mockReturnValue(makeRect(0, -100, WINDOW_WIDTH, 2000));
     act(() => {
       document.dispatchEvent(new Event('scroll'));
     });
+    const metrics = lastMetrics(onInsetsChange);
+    expect(metrics.frame).toEqual({
+      x: 0,
+      y: -100,
+      width: WINDOW_WIDTH,
+      height: 2000,
+    });
+    expect(metrics.insets).toEqual(WINDOW_INSETS);
+  });
+
+  it('does not report metrics that did not change', () => {
+    rectMock.mockReturnValue(makeRect(0, 0, WINDOW_WIDTH, 2000));
+    const onInsetsChange = jest.fn<InsetChangeNativeCallback>();
+    mountProvider(onInsetsChange);
+    const callCount = onInsetsChange.mock.calls.length;
+    act(() => {
+      document.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('scroll'));
+    });
+    triggerResizeObservers();
     expect(onInsetsChange).toHaveBeenCalledTimes(callCount);
   });
 
