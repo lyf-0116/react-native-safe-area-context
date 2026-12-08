@@ -44,6 +44,7 @@ There is no option that adapts both axes at once because UIKit's `UIViewLayoutRe
 
 - **iOS 26+**: uses `edgeInsets(for: .safeArea(cornerAdaptation:))` measured on the `SafeAreaProvider` view. UIKit computes the value from the provider's position and size, so it can be smaller than the window's value for a short or narrow provider.
 - **Android 12+ (API 31)**: computed from the rounded corners the window reports, with the rule UIKit applies. For each corner of radius `R`, the inset is `r × (1 − √2⁄2)` with `r = min(R − max(dx, dy), width / 2, height / 2)`, where `dx` and `dy` are the provider's distances from the two screen edges meeting at that corner. The edge inset is the larger of that value and the regular inset.
-- **Older iOS and Android versions, and web**: same as the regular insets.
+- **Web**: the provider reads the regular `env(safe-area-inset-*)` insets in CSS pixels and applies the same 45° arc rule using the current viewport and provider frame. Browsers do not expose the physical display corner radius, so phone-sized viewports use a conservative radius estimate derived from the shorter viewport edge. Because the calculation runs in current viewport coordinates, rotating the device moves the corner contributions to the corresponding UI axis without swapping the public `vertical`/`horizontal` option. Desktop-sized viewports keep the regular insets.
+- **Older iOS and Android versions**: same as the regular insets.
 
 Components that use only the regular insets do not re-render when only the corner-adapted insets change. Both variants are also available from `SafeAreaCornerAdaptedInsetsContext` as `{ vertical, horizontal }`.

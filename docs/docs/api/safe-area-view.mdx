@@ -60,7 +60,7 @@ This can be useful for example to create a safe area aware separator component:
 
 Optional, `vertical` or `horizontal`.
 
-Applies the corner-adapted safe area insets instead of the regular ones. See [`useSafeAreaInsets`](/api/use-safe-area-insets#corneradaptation) for how they are computed. Like the regular insets, they are measured natively on the nearest `SafeAreaProvider`.
+Applies the corner-adapted safe area insets instead of the regular ones. See [`useSafeAreaInsets`](/api/use-safe-area-insets#corneradaptation) for how they are computed. On native platforms the nearest `SafeAreaProvider` measures them with the platform corner APIs; on web the provider computes the equivalent CSS-pixel geometry, and `SafeAreaView` applies the same hook value to its padding or margin.
 
 ```tsx
 <SafeAreaView edges={['top', 'left', 'right']} cornerAdaptation="vertical" />

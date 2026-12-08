@@ -18,7 +18,10 @@ import type {
   InsetChangeNativeCallback,
   Metrics,
 } from '../SafeArea.types';
-import { NativeSafeAreaProvider } from '../NativeSafeAreaProvider.web';
+import {
+  NativeSafeAreaProvider,
+  measureWebMetrics,
+} from '../NativeSafeAreaProvider.web';
 
 jest.mock('react-native', () => {
   const ReactActual = jest.requireActual<typeof React>('react');
@@ -208,6 +211,8 @@ describe('NativeSafeAreaProvider.web', () => {
     expect(lastMetrics(onInsetsChange)).toEqual({
       insets: WINDOW_INSETS,
       frame: { x: 0, y: 0, width: WINDOW_WIDTH, height: WINDOW_HEIGHT },
+      verticalCornerAdaptedInsets: WINDOW_INSETS,
+      horizontalCornerAdaptedInsets: WINDOW_INSETS,
     });
   });
 
@@ -217,14 +222,17 @@ describe('NativeSafeAreaProvider.web', () => {
     mountProvider(onInsetsChange);
     rectMock.mockReturnValue(makeRect(0, 100, WINDOW_WIDTH, 668));
     triggerResizeObservers();
+    const expectedInsets = {
+      top: 0,
+      bottom: WINDOW_INSETS.bottom,
+      left: WINDOW_INSETS.left,
+      right: WINDOW_INSETS.right,
+    };
     expect(lastMetrics(onInsetsChange)).toEqual({
-      insets: {
-        top: 0,
-        bottom: WINDOW_INSETS.bottom,
-        left: WINDOW_INSETS.left,
-        right: WINDOW_INSETS.right,
-      },
+      insets: expectedInsets,
       frame: { x: 0, y: 100, width: WINDOW_WIDTH, height: 668 },
+      verticalCornerAdaptedInsets: expectedInsets,
+      horizontalCornerAdaptedInsets: expectedInsets,
     });
   });
 
@@ -241,6 +249,8 @@ describe('NativeSafeAreaProvider.web', () => {
     expect(lastMetrics(onInsetsChange)).toEqual({
       insets: WINDOW_INSETS,
       frame: { x: 0, y: 0, width: 1280, height: 800 },
+      verticalCornerAdaptedInsets: WINDOW_INSETS,
+      horizontalCornerAdaptedInsets: WINDOW_INSETS,
     });
   });
 
@@ -268,6 +278,8 @@ describe('NativeSafeAreaProvider.web', () => {
     expect(lastMetrics(onInsetsChange)).toEqual({
       insets: WINDOW_INSETS,
       frame: { x: 0, y: 0, width: WINDOW_WIDTH, height: WINDOW_HEIGHT },
+      verticalCornerAdaptedInsets: WINDOW_INSETS,
+      horizontalCornerAdaptedInsets: WINDOW_INSETS,
     });
 
     // Window metrics still update on window resize.
@@ -276,9 +288,93 @@ describe('NativeSafeAreaProvider.web', () => {
     act(() => {
       window.dispatchEvent(new Event('resize'));
     });
+    const resizedInsets = { top: 20, bottom: 10, left: 0, right: 0 };
     expect(lastMetrics(onInsetsChange)).toEqual({
-      insets: { top: 20, bottom: 10, left: 0, right: 0 },
+      insets: resizedInsets,
       frame: { x: 0, y: 0, width: 800, height: 600 },
+      verticalCornerAdaptedInsets: resizedInsets,
+      horizontalCornerAdaptedInsets: resizedInsets,
+    });
+  });
+
+  it('builds equal landscape side insets for three device geometries', () => {
+    const devices = [
+      { width: 360, height: 740, radius: 42 },
+      { width: 390, height: 844, radius: 56 },
+      { width: 430, height: 932, radius: 64 },
+    ];
+
+    for (const device of devices) {
+      const landscapeWidth = device.height;
+      const landscapeHeight = device.width;
+      setWindowDimensions(landscapeWidth, landscapeHeight);
+      mockWindowInsets({ top: 0, bottom: 0, left: 0, right: 0 });
+      rectMock.mockReturnValue(makeRect(0, 0, landscapeWidth, landscapeHeight));
+
+      const metrics = measureWebMetrics({
+        probe: document.createElement('div'),
+        providerElement: document.createElement('div'),
+        canMeasureProviderElement: true,
+        cornerRadius: device.radius,
+      });
+
+      expect(metrics.frame).toEqual({
+        x: 0,
+        y: 0,
+        width: landscapeWidth,
+        height: landscapeHeight,
+      });
+      expect(metrics.horizontalCornerAdaptedInsets?.left).toBe(
+        metrics.horizontalCornerAdaptedInsets?.right,
+      );
+      expect(metrics.horizontalCornerAdaptedInsets?.left).toBeGreaterThan(0);
+      expect(metrics.verticalCornerAdaptedInsets?.top).toBeGreaterThan(0);
+      expect(metrics.verticalCornerAdaptedInsets?.bottom).toBeGreaterThan(0);
+    }
+  });
+
+  it('suppresses duplicate reports from coincident resize and observer events', () => {
+    rectMock.mockReturnValue(makeRect(0, 0, WINDOW_WIDTH, WINDOW_HEIGHT));
+    const onInsetsChange = jest.fn<InsetChangeNativeCallback>();
+    mountProvider(onInsetsChange);
+    const callCount = onInsetsChange.mock.calls.length;
+
+    act(() => {
+      triggerResizeObservers();
+      window.dispatchEvent(new Event('resize'));
+    });
+
+    expect(onInsetsChange).toHaveBeenCalledTimes(callCount);
+  });
+
+  it('keeps landscape side insets symmetric after a rotation through the mounted provider', () => {
+    setWindowDimensions(390, 844);
+    mockWindowInsets({ top: 47, bottom: 34, left: 0, right: 0 });
+    rectMock.mockReturnValue(makeRect(0, 0, 390, 844));
+    const onInsetsChange = jest.fn<InsetChangeNativeCallback>();
+    mountProvider(onInsetsChange);
+
+    setWindowDimensions(844, 390);
+    mockWindowInsets({ top: 0, bottom: 21, left: 0, right: 0 });
+    rectMock.mockReturnValue(makeRect(0, 0, 844, 390));
+    const callsAfterPortrait = onInsetsChange.mock.calls.length;
+
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+      triggerResizeObservers();
+    });
+
+    expect(onInsetsChange).toHaveBeenCalledTimes(callsAfterPortrait + 1);
+    const horizontal =
+      lastMetrics(onInsetsChange).horizontalCornerAdaptedInsets;
+    expect(horizontal).toBeDefined();
+    expect(horizontal?.left).toBe(horizontal?.right);
+    expect(horizontal?.left).toBeGreaterThan(0);
+    expect(lastMetrics(onInsetsChange).frame).toEqual({
+      x: 0,
+      y: 0,
+      width: 844,
+      height: 390,
     });
   });
 });

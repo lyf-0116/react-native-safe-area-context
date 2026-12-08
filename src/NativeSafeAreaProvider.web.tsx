@@ -2,7 +2,17 @@
 
 import * as React from 'react';
 import { View } from 'react-native';
-import type { NativeSafeAreaProviderProps } from './SafeArea.types';
+import {
+  estimateWebCornerRadius,
+  getWebCornerAdaptedInsets,
+  type WebCornerRadiusInput,
+} from './WebCornerAdaptation';
+import type {
+  EdgeInsets,
+  Metrics,
+  NativeSafeAreaProviderProps,
+  Rect,
+} from './SafeArea.types';
 
 const CSSTransitions: Record<string, string> = {
   WebkitTransition: 'webkitTransitionEnd',
@@ -50,55 +60,27 @@ export function NativeSafeAreaProvider({
 
     const element = createContextElement();
     document.body.appendChild(element);
+    let lastReportedMetrics: Metrics | null = null;
     const onEnd = () => {
-      const { paddingTop, paddingBottom, paddingLeft, paddingRight } =
-        window.getComputedStyle(element);
+      const nextMetrics = measureWebMetrics({
+        probe: element,
+        providerElement,
+        canMeasureProviderElement,
+      });
 
-      const windowInsets = {
-        top: paddingTop ? parseInt(paddingTop, 10) : 0,
-        bottom: paddingBottom ? parseInt(paddingBottom, 10) : 0,
-        left: paddingLeft ? parseInt(paddingLeft, 10) : 0,
-        right: paddingRight ? parseInt(paddingRight, 10) : 0,
-      };
-
-      let insets = windowInsets;
-      let frame = {
-        x: 0,
-        y: 0,
-        width: document.documentElement.offsetWidth,
-        height: document.documentElement.offsetHeight,
-      };
-
-      if (canMeasureProviderElement) {
-        // Match the native implementations: report the provider view's frame
-        // in viewport coordinates and clamp the window insets to the part
-        // overlapping the provider view.
-        const rect = providerElement.getBoundingClientRect();
-
-        // Scrolling can move the provider beyond the viewport edges.
-        // Those offsets must not increase the window's safe area insets.
-        insets = {
-          top: Math.max(0, windowInsets.top - Math.max(0, rect.top)),
-          bottom: Math.max(
-            0,
-            windowInsets.bottom - Math.max(0, window.innerHeight - rect.bottom),
-          ),
-          left: Math.max(0, windowInsets.left - Math.max(0, rect.left)),
-          right: Math.max(
-            0,
-            windowInsets.right - Math.max(0, window.innerWidth - rect.right),
-          ),
-        };
-        frame = {
-          x: rect.left,
-          y: rect.top,
-          width: rect.width,
-          height: rect.height,
-        };
+      // Resize, orientation change and the transition end can arrive in the
+      // same layout frame. Suppress an unchanged report so consumers perform
+      // at most one context update for one measured result.
+      if (
+        lastReportedMetrics != null &&
+        areMetricsEqual(lastReportedMetrics, nextMetrics)
+      ) {
+        return;
       }
+      lastReportedMetrics = nextMetrics;
 
       // @ts-ignore: missing properties
-      onInsetsChange({ nativeEvent: { insets, frame } });
+      onInsetsChange({ nativeEvent: nextMetrics });
     };
     element.addEventListener(getSupportedTransitionEvent(), onEnd);
     window.addEventListener('resize', onEnd);
@@ -128,6 +110,163 @@ export function NativeSafeAreaProvider({
     <View ref={setRef} style={style}>
       {children}
     </View>
+  );
+}
+
+export interface MeasureWebMetricsOptions {
+  probe: HTMLElement;
+  providerElement: HTMLElement | null;
+  canMeasureProviderElement: boolean;
+  cornerRadius?: WebCornerRadiusInput;
+  window?: Window;
+}
+
+export function measureWebMetrics({
+  probe,
+  providerElement,
+  canMeasureProviderElement,
+  cornerRadius,
+  window: measuredWindow = window,
+}: MeasureWebMetricsOptions): Metrics {
+  const computedStyle = measuredWindow.getComputedStyle(probe);
+  const windowInsets: EdgeInsets = {
+    top: parseCssPixel(computedStyle.paddingTop),
+    bottom: parseCssPixel(computedStyle.paddingBottom),
+    left: parseCssPixel(computedStyle.paddingLeft),
+    right: parseCssPixel(computedStyle.paddingRight),
+  };
+
+  let insets = windowInsets;
+  let frame: Rect = {
+    x: 0,
+    y: 0,
+    width: measuredWindow.document.documentElement.offsetWidth,
+    height: measuredWindow.document.documentElement.offsetHeight,
+  };
+
+  if (canMeasureProviderElement && providerElement != null) {
+    // Match the native implementations: report the provider view's frame in
+    // viewport coordinates and clamp the window insets to the part overlapping
+    // the provider view.
+    const rect = providerElement.getBoundingClientRect();
+
+    // Scrolling can move the provider beyond the viewport edges. Those offsets
+    // must not increase the window's safe area insets.
+    insets = {
+      top: overlapInset(windowInsets.top, rect.top),
+      bottom: overlapInset(
+        windowInsets.bottom,
+        measuredWindow.innerHeight - rect.bottom,
+      ),
+      left: overlapInset(windowInsets.left, rect.left),
+      right: overlapInset(
+        windowInsets.right,
+        measuredWindow.innerWidth - rect.right,
+      ),
+    };
+    frame = {
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+  }
+
+  const resolvedCornerRadius =
+    cornerRadius ?? getDefaultWebCornerRadius(measuredWindow);
+  const cornerInsets = getWebCornerAdaptedInsets({
+    insets,
+    layout: {
+      frame,
+      viewportWidth: measuredWindow.innerWidth,
+      viewportHeight: measuredWindow.innerHeight,
+      cornerRadius: resolvedCornerRadius,
+    },
+  });
+
+  return {
+    insets,
+    frame,
+    verticalCornerAdaptedInsets: cornerInsets.vertical,
+    horizontalCornerAdaptedInsets: cornerInsets.horizontal,
+  };
+}
+
+function parseCssPixel(value: string): number {
+  const parsed = Number.parseInt(value, 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function overlapInset(inset: number, distanceFromViewportEdge: number): number {
+  return Math.min(inset, Math.max(0, inset - distanceFromViewportEdge));
+}
+
+function getDefaultWebCornerRadius(measuredWindow: Window): number | undefined {
+  const shortEdge = Math.min(
+    measuredWindow.innerWidth,
+    measuredWindow.innerHeight,
+  );
+
+  let coarsePointer = false;
+  try {
+    coarsePointer =
+      measuredWindow.matchMedia?.('(pointer: coarse)').matches ?? false;
+  } catch {
+    coarsePointer = false;
+  }
+
+  // Desktop browser windows do not have phone-style display corners. Keep
+  // their corner variants equal to the regular env() insets unless explicit
+  // geometry is supplied to the measurement helper or a phone viewport is used.
+  if (!coarsePointer && shortEdge > 500) {
+    return undefined;
+  }
+  return estimateWebCornerRadius(
+    measuredWindow.innerWidth,
+    measuredWindow.innerHeight,
+  );
+}
+
+function areEdgeInsetsEqual(a: EdgeInsets, b: EdgeInsets): boolean {
+  return (
+    a.top === b.top &&
+    a.right === b.right &&
+    a.bottom === b.bottom &&
+    a.left === b.left
+  );
+}
+
+function areRectsEqual(a: Rect, b: Rect): boolean {
+  return (
+    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+  );
+}
+
+function areOptionalEdgeInsetsEqual(
+  a: EdgeInsets | undefined,
+  b: EdgeInsets | undefined,
+): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a == null || b == null) {
+    return false;
+  }
+  return areEdgeInsetsEqual(a, b);
+}
+
+function areMetricsEqual(a: Metrics, b: Metrics): boolean {
+  return (
+    areEdgeInsetsEqual(a.insets, b.insets) &&
+    areRectsEqual(a.frame, b.frame) &&
+    areOptionalEdgeInsetsEqual(
+      a.verticalCornerAdaptedInsets,
+      b.verticalCornerAdaptedInsets,
+    ) &&
+    areOptionalEdgeInsetsEqual(
+      a.horizontalCornerAdaptedInsets,
+      b.horizontalCornerAdaptedInsets,
+    )
   );
 }
 
